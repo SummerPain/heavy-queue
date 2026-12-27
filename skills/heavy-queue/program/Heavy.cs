@@ -39,13 +39,13 @@ public static class Heavy
 
     static readonly List<IDisposable> held = new List<IDisposable>();
     static bool nested;
-    static string turnName;
+    static string turnName, turnLine;
     static DateTime asked, began;
 
     /// A job that runs or waits.
     public class Asked
     {
-        public string Name = "", Reason = "", File = "";
+        public string Name = "", Reason = "", File = "";   // Reason: why it waits, or what is odd about it while it runs
         public string[] Keys = new string[0];   // what it uses that no other job may use at the same time; none: everything of its project
         public DateTime Since;
         public int Pid, Place;
@@ -66,7 +66,7 @@ public static class Heavy
 
     /// Waits for the turn and takes it. For PowerShell scripts that hold the turn themselves (heavy.ps1).
     /// Returns null, or the reason it gave up: after waitMinutes, or with withShell when the shell that started this process ends.
-    public static string Enter(string name, double waitMinutes, double minFreeGB, bool withShell, string keys, double minGpuGB)
+    public static string Enter(string name, double waitMinutes, double minFreeGB, bool withShell, string keys, double minGpuGB, string log)
     {
         Process parent = withShell ? Parent() : null;
         Away.Desktop();   // an error here comes before the turn is taken
@@ -74,7 +74,7 @@ public static class Heavy
         if (refused != null || nested) return refused;
         Away.Children(true);
         if (own == IntPtr.Zero) own = Job.Own();
-        Attend(own);
+        Attend(own, true, log);
         return null;
     }
 
@@ -124,7 +124,8 @@ public static class Heavy
             }
             began = DateTime.Now;
             turnName = name;
-            ((Held)held[0]).Write(string.Join(" | ", new[] { name, "pid " + pid, began.ToString("s"), keys, run ? "run" : "" }));
+            turnLine = string.Join(" | ", new[] { name, "pid " + pid, began.ToString("s"), keys, run ? "run" : "" });
+            ((Held)held[0]).Write(turnLine);
             Environment.SetEnvironmentVariable("HEAVY_TURN", pid.ToString());
             if (said != "") Say("my turn after " + Span(began - asked));
         }
@@ -187,7 +188,7 @@ public static class Heavy
     {
         if (nested) { nested = false; return; }
         if (turnName == null) return;
-        attended++;
+        lock (held) attended++;
         string line = string.Join("\t", new[] {
             began.ToString("s"), turnName, ((int)(began - asked).TotalSeconds).ToString(), ((int)(DateTime.Now - began).TotalSeconds).ToString(),
             code, peak.ToString("0.0", CultureInfo.InvariantCulture) }) + "\r\n";
@@ -206,11 +207,11 @@ public static class Heavy
         held.Clear();
     }
 
-    // Follows the user's level while the job runs, and notes how much memory it takes.
+    // Follows the user's level while the job runs, notes how much memory it takes, and marks it when it seems to hang.
     static double usedGB, peak;
     static volatile int attended;
 
-    static void Attend(IntPtr job)
+    static void Attend(IntPtr job, bool own, string log)
     {
         int turn = ++attended;
         usedGB = peak = 0;
@@ -220,8 +221,11 @@ public static class Heavy
         if (!nested && want != set && Job.Limit(job, want)) set = want;
         var watch = new Thread(() =>
         {
+            Pulse pulse = nested ? null : new Pulse(job, own, log);
             for (int i = 0; turn == attended; i++)
             {
+                try { if (pulse != null && pulse.Look()) Mark(turn, pulse, !own); }
+                catch (Exception e) { pulse = null; if (!own) Say("no longer watching whether it hangs: " + e.Message); }   // never a reason to disturb a job
                 ulong now = Cores.Mask(Level.Read(State).Cores);
                 if (!nested && now != set && Job.Limit(job, now)) set = now;   // refused: again next time
                 History.Note(State);
@@ -232,6 +236,13 @@ public static class Heavy
         });
         watch.IsBackground = true;
         watch.Start();
+    }
+
+    static void Mark(int turn, Pulse pulse, bool say)
+    {
+        string mark = pulse.Sign == null ? "" : " | " + pulse.Since.ToString("s") + " | " + pulse.Sign;
+        lock (held) if (turn == attended && held.Count > 0) ((Held)held[0]).Write(turnLine + mark);
+        if (say) Say(pulse.Sign == null ? "the job works again" : "the job is " + pulse.Sign.Replace("{0}", Span(DateTime.Now - pulse.Since)));
     }
 
     // A job that runs inside a turn may start a script that asks for one too: it has it already.
@@ -254,10 +265,11 @@ public static class Heavy
         foreach (int place in Enumerable.Range(1, Level.MostJobs).Where(IsHeld))
         {
             string[] t = Read(TurnFile(place)).Split('|').Select(x => x.Trim()).ToArray();
-            DateTime since;
+            DateTime since, odd;
             // Its holder may still wait for memory or another tool's lock; the line is written once the job runs.
             if (t.Length < 3 || !DateTime.TryParseExact(t[2], "s", CultureInfo.InvariantCulture, DateTimeStyles.None, out since)) continue;
-            all.Add(new Asked { Place = place, Name = t[0], Pid = int.Parse(t[1].Substring(4)), Since = since, Keys = SplitKeys(t.Length > 3 ? t[3] : ""), Run = t.Length > 4 && t[4] == "run" });
+            all.Add(new Asked { Place = place, Name = t[0], Pid = int.Parse(t[1].Substring(4)), Since = since, Keys = SplitKeys(t.Length > 3 ? t[3] : ""), Run = t.Length > 4 && t[4] == "run",
+                Reason = t.Length > 6 && DateTime.TryParseExact(t[5], "s", CultureInfo.InvariantCulture, DateTimeStyles.None, out odd) ? t[6].Replace("{0}", Span(DateTime.Now - odd)) : "" });
         }
         return all;
     }
@@ -396,7 +408,7 @@ public static class Heavy
         try
         {
             IntPtr job = Job.Create();
-            Attend(job);
+            Attend(job, false, log);
             DateTime start = DateTime.Now, looked = start;
             IntPtr process = Job.Start(job, line, cwd);
             string why = null; int result, low = 0; double worked = 0;
@@ -491,7 +503,7 @@ public static class Heavy
         }
         Console.WriteLine("level: " + level + " (the user's, set in the Load panel)");
         if (running.Count == 0) Console.WriteLine("running: nothing from the queue");
-        foreach (Asked r in running) Console.WriteLine("running: " + r.Name + ", since " + r.Since.ToString("s"));
+        foreach (Asked r in running) Console.WriteLine("running: " + r.Name + ", since " + r.Since.ToString("s") + (r.Reason == "" ? "" : "  (! " + r.Reason + ")"));
         foreach (Asked w in waiting) Console.WriteLine("waiting: " + w.Name + ", since " + w.Since.ToString("s") + (w.Reason == "" ? "" : "  (" + w.Reason + ")"));
         foreach (var o in others) Console.WriteLine((o[2] == "held" ? "other tool: " : "forgotten lock: ") + o[1] + "  [" + o[0] + "]");
         Console.WriteLine("free memory: " + FreeGB().ToString("0.0", CultureInfo.InvariantCulture) + " GB");
@@ -512,11 +524,11 @@ public static class Heavy
         "heavy run --name \"<project: what>\" [options] -- <program> [arguments]   wait for the turn, run it, give the turn back\n" +
         "  --minutes N     stop the job after N minutes (40)          --wait N      give up waiting after N minutes (120)\n" +
         "  --max-mem GB    stop the job above this much memory ({0:0.#})   --min-free GB wait until this much is free ({1:0.#})\n" +
-        "  --log FILE      print its last lines when the job is stopped   --cwd DIR\n" +
+        "  --log FILE      print its last lines when the job is stopped, say when it no longer grows   --cwd DIR\n" +
         "  --detached      keep going when the shell that started it ends\n" +
         "  --key A,B       what it uses alone (a mirror, a port): lets it run beside other jobs of its project that name other keys\n" +
         "  --min-gpu GB    beside other jobs, wait until this much graphics memory is free (4); 0 for a job that draws nothing\n" +
-        "heavy status [--json]   the level, what runs, who waits and why, which other locks are held\n" +
+        "heavy status [--json]   the level, what runs and whether it seems to hang, who waits and why, which other locks are held\n" +
         "heavy level [JOBS [THREADS] | auto]   shows or sets how much may run; only the user decides that\n" +
         "Exit code: the program's own; 75 gave up waiting, 76 the shell is gone, 124 too long, 137 memory.";
 
@@ -711,6 +723,38 @@ static class Away
         finally { Marshal.FreeHGlobal(startup); }
     }
 
+    /// The title and text of a message window that one of these processes shows there, where nobody can answer it. Null when there is none.
+    public static string MessageOf(HashSet<int> pids)
+    {
+        string found = null;
+        EnumDesktopWindows(desktop, (w, x) =>
+        {
+            int pid;
+            if (!IsWindowVisible(w) || GetWindowThreadProcessId(w, out pid) == 0 || !pids.Contains(pid)) return true;
+            var kind = new StringBuilder(64);
+            GetClassName(w, kind, 64);
+            if (kind.ToString() != "#32770") return true;   // the class of every dialog of Windows
+            string title = TextOf(w), text = "";
+            EnumChildWindows(w, (c, y) => { string t = TextOf(c); if (t.Length > text.Length) text = t; return true; }, IntPtr.Zero);
+            found = "\"" + title + (text == "" ? "" : ": " + (text.Length > 200 ? text.Substring(0, 200) + "..." : text)) + "\"";
+            return false;
+        }, IntPtr.Zero);
+        return found;
+    }
+
+    static string TextOf(IntPtr window)
+    {
+        var text = new StringBuilder(1024); IntPtr got;
+        return SendMessageTimeout(window, 0xD, new IntPtr(1024), text, 2, 200, out got) == IntPtr.Zero ? "" : text.ToString().Trim();   // WM_GETTEXT, unless it hangs
+    }
+
+    delegate bool Each(IntPtr window, IntPtr x);
+    [DllImport("user32.dll")] static extern bool EnumDesktopWindows(IntPtr desktop, Each each, IntPtr x);
+    [DllImport("user32.dll")] static extern bool EnumChildWindows(IntPtr window, Each each, IntPtr x);
+    [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr window);
+    [DllImport("user32.dll")] static extern int GetWindowThreadProcessId(IntPtr window, out int pid);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr window, StringBuilder name, int room);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr SendMessageTimeout(IntPtr window, int message, IntPtr w, StringBuilder text, int how, int ms, out IntPtr got);
     [DllImport("user32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
     static extern IntPtr CreateDesktop(string name, IntPtr device, IntPtr mode, int flags, uint access, IntPtr security);
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern void GetStartupInfo(IntPtr startup);
@@ -816,6 +860,21 @@ static class Job
             int n = Marshal.ReadInt32(b, 4);
             for (int i = 0; i < n; i++) pids.Add(Marshal.ReadIntPtr(b, 8 + i * IntPtr.Size).ToInt32());
             return pids;
+        }
+        finally { Marshal.FreeHGlobal(b); }
+    }
+
+    /// Seconds of processor and KB read, written and sent by everything that ran in it so far.
+    public static void Used(IntPtr job, out double seconds, out double kilobytes)
+    {
+        const int size = 96;   // JOBOBJECT_BASIC_AND_IO_ACCOUNTING_INFORMATION
+        seconds = kilobytes = 0;
+        IntPtr b = Marshal.AllocHGlobal(size);
+        try
+        {
+            if (!QueryInformationJobObject(job, 8, b, size, IntPtr.Zero)) return;
+            seconds = (Marshal.ReadInt64(b, 0) + Marshal.ReadInt64(b, 8)) / 1e7;
+            kilobytes = (Marshal.ReadInt64(b, 72) + Marshal.ReadInt64(b, 80) + Marshal.ReadInt64(b, 88)) / 1024.0;
         }
         finally { Marshal.FreeHGlobal(b); }
     }

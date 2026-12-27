@@ -10,6 +10,7 @@ A [Claude Code](https://claude.com/claude-code) skill for Windows PCs where seve
 
 - **A queue.** `heavy run --name "Shop: build" -- <command>` waits for its turn and for free memory, runs the command hidden at below-normal priority, stops it when it runs too long or takes too much memory, and ends whatever it leaves behind. A killed session leaves nothing blocked.
 - **The Load panel.** Auto, Pause, Quiet, Normal, Fast and Full, and two sliders: how many jobs at once, on how many processor threads. A change reaches jobs that already run within a second. Curves show the load of the last minute to hour, and every waiting job says why it waits.
+- **A mark on jobs that seem to hang.** Silent for minutes, stuck on a message window that nobody can see, waiting for another job's lock, or busy while the log stands still. It only tells; nothing is stopped because of it.
 - **Auto.** Quiet while a game is open or something fills the screen, Full after ten minutes without you, otherwise Normal.
 - **No stolen focus.** Jobs run on a Windows desktop that is never shown.
 - **Side by side where it is safe.** Jobs of different projects may run together. Two of one project do so only when they name what they use and nothing is in both.

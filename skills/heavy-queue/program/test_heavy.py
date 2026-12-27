@@ -405,6 +405,70 @@ def the_load_is_noted_once_a_second_whoever_does_it(b):
     assert all(0 <= s[1] <= 100 and 0 < s[2] < 100 and -1 <= s[3] <= 100 for s in samples), samples
 
 
+# ---------------------------------------------------------------- jobs that seem to hang; 5 s stand for the 5 minutes
+
+SILENT = {"HEAVY_SILENT": "5"}
+BUSY = "e=time.time()+%s\nwhile time.time()<e: sum(range(9999))\n"
+
+
+def why(b, name):
+    return next((r["why"] for r in b.status()["runs"] if r["name"] == name), "")
+
+
+def a_silent_job_is_marked_until_it_works_again(b):
+    p = b.start("a: 1", "import time\ntime.sleep(8)\n" + BUSY % 4, env=SILENT)
+    b.until(lambda: names(b)[0])
+    time.sleep(2.5)
+    assert why(b, "a: 1") == "", "marked too early"
+    b.until(lambda: why(b, "a: 1").startswith("silent for "), 6)
+    b.until(lambda: why(b, "a: 1") == "" and names(b)[0], 6)
+    t = out(p)
+    assert p.returncode == 0 and "the job is silent for" in t and "the job works again" in t, t
+
+
+def a_silent_powershell_holder_is_marked_too(b):
+    ps = b.dir / "s.ps1"
+    ps.write_text(f". '{b.dir}\\home\\heavy.ps1'\nEnter-Heavy 'ps: job' -MinFreeGB 0.1 -MinGpuGB 0\n& '{PY}' -c 'import time;time.sleep(9)'\nExit-Heavy\n")
+    p = subprocess.Popen(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(ps)], env={**b.env, **SILENT}, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, creationflags=HIDE)
+    b.procs.append(p)
+    b.until(lambda: why(b, "ps: job").startswith("silent for "), 20)
+    assert not out(p).strip(), "it wrote into the script's output"
+
+
+def an_open_message_window_is_told(b):
+    b.start("a: 1", "import ctypes;ctypes.windll.user32.MessageBoxW(None, 'No licence | found', 'Render', 0)", env=SILENT)
+    b.until(lambda: 'a message window is open: "Render: No licence / found"' in why(b, "a: 1"), 5)     # sooner than plain silence
+
+
+def a_silent_job_tells_who_it_waits_for(b):
+    b.level(3)
+    lock = "import ctypes,time\nk=ctypes.windll.kernel32\nk.CreateMutexW.restype=ctypes.c_void_p\nm=ctypes.c_void_p(k.CreateMutexW(None,False,'heavy-check-%d'))\nk.WaitForSingleObject(m,-1)\n" % os.getpid()
+    a = b.start("a: holds it", lock + BUSY % 14, env=SILENT)
+    b.until(lambda: names(b)[0])
+    time.sleep(1)
+    c = b.start("c: wants it", lock, env=SILENT)
+    ps = b.dir / "s.ps1"
+    ps.write_text("$m = New-Object Threading.Mutex $false, 'heavy-check-%d'\ntry { $null = $m.WaitOne() } catch [Threading.AbandonedMutexException] { }\n" % os.getpid())
+    cmd = [EXE, "run", "--name", "d: too", "--min-free", "0.1", "--min-gpu", "0", "--", "powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(ps)]
+    d = subprocess.Popen(cmd, env={**b.env, **SILENT}, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, creationflags=HIDE)
+    b.procs.append(d)
+    said = lambda n: 'it seems to wait for the lock "heavy-check-%d", which a: holds it holds' % os.getpid() in why(b, n)
+    b.until(lambda: said("c: wants it") and said("d: too"), 11)
+    assert why(b, "a: holds it") == ""
+    assert [p.wait(20) for p in (a, c, d)] == [0, 0, 0]
+
+
+def a_busy_job_is_marked_only_when_its_log_stands_still(b):
+    b.level(2)
+    grows = "import sys,time\nf=open(sys.argv[1]+'.a','a')\ne=time.time()+14\nwhile time.time()<e: sum(range(99999));f.write('x');f.flush()\n"
+    a = b.start("a: 1", grows, "--log", str(b.log) + ".a", env=SILENT)
+    (b.dir / "still.txt").write_text("started")
+    c = b.start("c: 1", "import time\n" + BUSY % 14, "--log", str(b.dir / "still.txt"), env=SILENT)
+    b.until(lambda: why(b, "c: 1").startswith("busy, but its log has not grown for "), 14)
+    assert why(b, "a: 1") == ""
+    assert a.wait(20) == 0 and c.wait(20) == 0
+
+
 LOCKS = "folder @\\lab.lock\nfile @\\hot.lock\nnew @\\HEAVY.lock\n"
 
 
@@ -480,7 +544,9 @@ CHECKS = [(f, "") for f in (passes_output_arguments_and_exit_code, one_at_a_time
           a_job_runs_where_it_cannot_take_the_focus, so_does_what_a_powershell_holder_starts, several_at_once_when_the_level_says_so,
           one_project_never_beside_itself_unless_the_keys_differ, different_keys_of_one_project_go_together, the_level_reaches_jobs_that_run,
           a_powershell_holder_follows_the_level_too, a_pause_starts_nothing_and_counts_for_nobody, fewer_threads_give_a_job_more_time,
-          a_restarted_waiter_keeps_its_place, auto_follows_what_the_user_does, the_load_is_noted_once_a_second_whoever_does_it)]
+          a_restarted_waiter_keeps_its_place, auto_follows_what_the_user_does, the_load_is_noted_once_a_second_whoever_does_it,
+          a_silent_job_is_marked_until_it_works_again, a_silent_powershell_holder_is_marked_too, an_open_message_window_is_told,
+          a_silent_job_tells_who_it_waits_for, a_busy_job_is_marked_only_when_its_log_stands_still)]
 CHECKS += [(f, LOCKS) for f in (the_first_place_alone_holds_the_other_tools_locks, holds_the_other_tools_locks, killed_owner_leaves_no_other_lock, waits_for_the_other_tools, clears_dead_and_passes_forgotten_locks)]
 
 

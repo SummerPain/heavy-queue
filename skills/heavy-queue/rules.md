@@ -15,7 +15,8 @@ never load this skill. Fit the examples to what this user runs, and drop a rule 
 - I set in the Load panel how many jobs run at once and on how many threads. Read the level with `heavy.exe status`; change it only when I
   say so in chat.
 - A batch of independent single-core runs is one job: up to 8 of them at a time, fewer on a PC with fewer cores.
-- When a job is past its expected time, read its log and stop it. After it, see that its processes are gone.
+- When a job is past its expected time, or `heavy.exe status` marks it as silent, read its log and find out what it waits for; stop it when it
+  hangs. After it, see that its processes are gone.
 - Measure performance only when nothing else runs and I have said the PC is free.
 
 ---

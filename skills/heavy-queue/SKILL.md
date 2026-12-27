@@ -1,6 +1,6 @@
 ---
 name: heavy-queue
-description: One queue for the heavy jobs of all Claude sessions on a Windows PC (builds, renders, engine runs, encodes, big test suites, headless browsers), with a Load panel where the user sets how much may run while they work or play. Use to set the queue or its panel up, update or change it; before starting heavy work on a PC that has it (`~/tools/heavy`); when a job waits, was stopped, or two should run side by side; when a project's own script or lock should move to the queue; and when the user says that sessions slow down, freeze or crowd their PC, or steal the focus.
+description: One queue for the heavy jobs of all Claude sessions on a Windows PC (builds, renders, engine runs, encodes, big test suites, headless browsers), with a Load panel where the user sets how much may run while they work or play. Use to set the queue or its panel up, update or change it; before starting heavy work on a PC that has it (`~/tools/heavy`); when a job waits, seems to hang, was stopped, or two should run side by side; when a project's own script or lock should move to the queue; and when the user says that sessions slow down, freeze or crowd their PC, or steal the focus.
 ---
 
 # Heavy queue
@@ -37,7 +37,7 @@ and 11 only; on another system say so and stop.
 - The name starts with the project and a colon: jobs of different projects may run side by side, and the user reads it in the panel.
 - Start it in the background and go on with other work; the wait can be an hour. You are told when it ends, so no polling.
 - `--minutes` is twice what you expect. Raise `--max-mem` only for a job known to need it. `--log FILE` shows the end of its log when it is
-  stopped.
+  stopped, and lets the panel say when the log stands still.
 - Many independent single-core runs are one job: a script that keeps up to 8 of them going, fewer on a small processor.
 - A script that takes its turn itself (`Enter-Heavy`, `heavy.exe run` inside, or a lock in `locks.txt`) is started plainly.
 - A job runs on a desktop that nobody sees. What the user has to see, or what captures the screen, starts outside the queue.
@@ -64,6 +64,17 @@ THREADS`, `heavy.exe level auto`) only when they asked for that in chat.
 
 A waiter that must be started again, because its command was wrong or its session ended, keeps its place: set `HEAVY_ASKED` to the time
 `status` shows for it, stop the old one, start the new one.
+
+## When a job seems to hang
+
+The panel and `status` mark a running job that does nothing: `(! silent for 7 min …)`. The mark is a hint. Find out before stopping anything:
+
+1. `it seems to wait for the lock …`: it waits for the other job named there. Leave it.
+2. `a message window is open: …`: nobody can answer it. Read the text, stop the job, remove the cause.
+3. Plain `silent …` or `busy, but its log …`: read its log, and look at which step it is in and what that step waits for (network, a lock file,
+   a program that has ended). Compare with how long the step usually takes.
+
+Stop only a job this session started; of another session's job tell the user what you found.
 
 ## Two jobs of one project side by side
 

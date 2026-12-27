@@ -23,8 +23,10 @@ public class Row
     public string Name { get; set; }
     public string Time { get; set; }
     public string Detail { get; set; }
+    public string Warning { get; set; }   // it seems to hang
+    public bool HasWarning { get { return !string.IsNullOrEmpty(Warning); } }
     public bool HasDetail { get { return !string.IsNullOrEmpty(Detail); } }
-    public override bool Equals(object o) { var r = o as Row; return r != null && r.Name == Name && r.Time == Time && r.Detail == Detail; }
+    public override bool Equals(object o) { var r = o as Row; return r != null && r.Name == Name && r.Time == Time && r.Detail == Detail && r.Warning == Warning; }
     public override int GetHashCode() { return (Name ?? "").GetHashCode(); }
 }
 
@@ -172,7 +174,7 @@ public class Panel
                 catch (System.ComponentModel.Win32Exception) { }
             string detail = pids.Count == 0 ? "Its processes are not known, so the threads do not reach it"
                 : string.Format(CultureInfo.InvariantCulture, "{0:0} % of the CPU, {1:0.0} GB of memory", 100 * cpu / Math.Max(0.2, seconds) / Cores.Count, gb);
-            return new Row { Name = r.Name, Time = Span(now - r.Since), Detail = detail };
+            return new Row { Name = r.Name, Time = Span(now - r.Since), Detail = detail, Warning = Big(r.Reason) };
         }).ToList();
         foreach (int gone in spent.Keys.Where(p => !alive.Contains(p)).ToList()) spent.Remove(gone);
 
@@ -180,9 +182,11 @@ public class Panel
         return new Seen
         {
             Running = running, FreeGB = Heavy.FreeGB(), GpuFree = Gpu.FreeGB(), Curve = Curve.Of(History.Read(Heavy.State, second), second, range),
-            Waiting = Heavy.Waiting().Select(w => new Row { Name = w.Name, Time = Span(now - w.Since), Detail = w.Reason.Length > 0 ? char.ToUpper(w.Reason[0]) + w.Reason.Substring(1) : "" }).ToList()
+            Waiting = Heavy.Waiting().Select(w => new Row { Name = w.Name, Time = Span(now - w.Since), Detail = Big(w.Reason) }).ToList()
         };
     }
+
+    static string Big(string s) { return s.Length > 0 ? char.ToUpper(s[0]) + s.Substring(1) : ""; }
 
     void Draw(Seen s)
     {

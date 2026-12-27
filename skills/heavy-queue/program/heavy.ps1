@@ -5,10 +5,11 @@
 # Read into memory rather than loaded from the file, so that heavy.exe can be updated while scripts use it.
 if (-not ('Heavy' -as [type])) { [void][Reflection.Assembly]::Load([IO.File]::ReadAllBytes((Join-Path $PSScriptRoot 'heavy.exe'))) }
 
-function Enter-Heavy([Parameter(Mandatory)][string]$Name, [double]$WaitMinutes = 120, [double]$MinFreeGB = [Heavy]::MinFreeGB, [switch]$WithShell, [string]$Key, [double]$MinGpuGB = 4) {
+function Enter-Heavy([Parameter(Mandatory)][string]$Name, [double]$WaitMinutes = 120, [double]$MinFreeGB = [Heavy]::MinFreeGB, [switch]$WithShell, [string]$Key, [double]$MinGpuGB = 4, [string]$Log) {
     # -WithShell: stop waiting when the shell that started this PowerShell ends
     # -Key, -MinGpuGB: README, "Side by side"; without -Key the environment variable HEAVY_KEY counts
-    $why = [Heavy]::Enter($Name, $WaitMinutes, $MinFreeGB, $WithShell, $Key, $MinGpuGB)
+    # -Log: a file that grows while the job works; the panel says when it stops growing
+    $why = [Heavy]::Enter($Name, $WaitMinutes, $MinFreeGB, $WithShell, $Key, $MinGpuGB, $Log)
     if ($why) { throw "heavy: nothing was run, gave up waiting ($why)" }
 }
 

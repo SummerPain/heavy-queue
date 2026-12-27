@@ -5,7 +5,7 @@ test suites, headless browsers. The user sets how many run at once and how much 
 
 ```
 heavy run --name "Shop: page checks" --minutes 20 -- powershell -File tools/check.ps1 ...
-heavy status            the level, what runs, who waits and why, which other locks are held (--json for programs)
+heavy status            the level, what runs and whether it seems to hang, who waits and why, which other locks are held (--json for programs)
 ```
 
 `heavy run` waits for its turn and for free memory, then runs the command hidden, at below-normal priority. It stops the job when it runs
@@ -22,7 +22,7 @@ A PowerShell script that holds the turn itself:
 
 ```powershell
 . "$env:USERPROFILE\tools\heavy\heavy.ps1"
-Enter-Heavy 'Shop: page checks'     # -WaitMinutes 120, -MinFreeGB 6, -Key, -MinGpuGB 4, -WithShell: give up when the shell that started it ends
+Enter-Heavy 'Shop: page checks'     # -WaitMinutes 120, -MinFreeGB 6, -Key, -MinGpuGB 4, -Log, -WithShell: give up when the shell that started it ends
 try { ... } finally { Exit-Heavy }
 ```
 
@@ -76,6 +76,21 @@ When memory runs out, the last job that `heavy run` started is stopped first.
 
 A waiting job that has to be started again keeps its place with `HEAVY_ASKED` set to the time that `heavy status` shows for it
 (`HEAVY_ASKED=2027-01-31T10:08:20`). For nothing else.
+
+## Jobs that seem to hang
+
+The holder of a turn looks at its job every 5 seconds. The panel (in yellow) and `heavy status` (behind `!`) then say:
+
+| Mark | When |
+| --- | --- |
+| `silent for 7 min, no processor and no disk` | For 5 minutes all processes of the job together used under 5 % of one thread and moved under 100 KB a second. |
+| `…; a message window is open: "title: text"` | The same, told after 1 minute: on the desktop that nobody sees, nobody can press its button. |
+| `…; it seems to wait for the lock "name", which Film: render holds` | The same, and another job of the queue holds a lock (a mutex) that this one has open too. |
+| `busy, but its log has not grown for 12 min` | Only with `--log` or `-Log`: the processor works, the log stands still for 10 minutes. |
+
+A mark goes away once the job works again. **Nothing is stopped because of it**: a job that waits for another one, for an answer from the
+network or for the graphics card alone can be silent and well. `heavy run` writes the mark into its own output too. Locks other than mutexes
+are not seen, and a job that still waits for its turn is never marked.
 
 ## Focus and nesting
 
