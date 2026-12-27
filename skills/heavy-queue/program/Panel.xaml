@@ -1,0 +1,178 @@
+<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Load" Width="460" Height="940" MinWidth="440" MinHeight="620" Background="#14161B" Foreground="#E7E9EE"
+        FontFamily="Segoe UI" FontSize="13" UseLayoutRounding="True" ShowActivated="True">
+  <Window.Resources>
+    <SolidColorBrush x:Key="Quiet" Color="#8E96A6"/>
+    <SolidColorBrush x:Key="Card" Color="#1D2027"/>
+    <SolidColorBrush x:Key="Line" Color="#333844"/>
+    <SolidColorBrush x:Key="Accent" Color="#F2A33A"/>
+
+    <Style x:Key="Head" TargetType="TextBlock">
+      <Setter Property="Foreground" Value="{StaticResource Quiet}"/>
+      <Setter Property="FontSize" Value="12"/>
+      <Setter Property="Margin" Value="0,18,0,6"/>
+    </Style>
+
+    <Style x:Key="Preset" TargetType="RadioButton">
+      <Setter Property="Foreground" Value="#C9CEDA"/>
+      <Setter Property="Cursor" Value="Hand"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="RadioButton">
+            <Border x:Name="Box" Background="Transparent" CornerRadius="6" Padding="0,9" Margin="2" BorderThickness="1" BorderBrush="Transparent">
+              <ContentPresenter HorizontalAlignment="Center"/>
+            </Border>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Box" Property="Background" Value="#2A2E38"/></Trigger>
+              <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Box" Property="BorderBrush" Value="#F2A33A"/></Trigger>
+              <Trigger Property="IsChecked" Value="True">
+                <Setter TargetName="Box" Property="Background" Value="#F2A33A"/>
+                <Setter Property="Foreground" Value="#1A1205"/>
+                <Setter Property="FontWeight" Value="SemiBold"/>
+              </Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+
+    <Style x:Key="Track" TargetType="RepeatButton">
+      <Setter Property="Focusable" Value="False"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="RepeatButton">
+            <Border Background="Transparent" Height="22"><Border Height="4" CornerRadius="2" Background="{TemplateBinding Background}"/></Border>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+    <Style TargetType="Slider">
+      <Setter Property="IsSnapToTickEnabled" Value="True"/>
+      <Setter Property="TickFrequency" Value="1"/>
+      <Setter Property="IsMoveToPointEnabled" Value="True"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="Slider">
+            <Track x:Name="PART_Track" Height="22">
+              <Track.DecreaseRepeatButton><RepeatButton Style="{StaticResource Track}" Background="#F2A33A" Command="Slider.DecreaseLarge"/></Track.DecreaseRepeatButton>
+              <Track.IncreaseRepeatButton><RepeatButton Style="{StaticResource Track}" Background="#333844" Command="Slider.IncreaseLarge"/></Track.IncreaseRepeatButton>
+              <Track.Thumb>
+                <Thumb Width="18" Height="18" Cursor="Hand">
+                  <Thumb.Template><ControlTemplate TargetType="Thumb"><Ellipse Fill="#F7F8FA" Stroke="#14161B" StrokeThickness="3"/></ControlTemplate></Thumb.Template>
+                </Thumb>
+              </Track.Thumb>
+            </Track>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+
+    <Style x:Key="Range" TargetType="RadioButton">
+      <Setter Property="Foreground" Value="#C9CEDA"/>
+      <Setter Property="FontSize" Value="12"/>
+      <Setter Property="Cursor" Value="Hand"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="RadioButton">
+            <Border x:Name="Box" Background="Transparent" CornerRadius="5" Padding="0,4" Margin="1" BorderThickness="1" BorderBrush="Transparent">
+              <ContentPresenter HorizontalAlignment="Center"/>
+            </Border>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Box" Property="Background" Value="#2A2E38"/></Trigger>
+              <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Box" Property="BorderBrush" Value="#F2A33A"/></Trigger>
+              <Trigger Property="IsChecked" Value="True"><Setter TargetName="Box" Property="Background" Value="#3A404E"/><Setter Property="Foreground" Value="#F7F8FA"/></Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+
+    <Style TargetType="ScrollBar">
+      <Setter Property="Width" Value="8"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="ScrollBar">
+            <Track x:Name="PART_Track" IsDirectionReversed="True">
+              <Track.Thumb>
+                <Thumb><Thumb.Template><ControlTemplate TargetType="Thumb"><Border Background="#444B5A" CornerRadius="3" Margin="2,0,0,0"/></ControlTemplate></Thumb.Template></Thumb>
+              </Track.Thumb>
+            </Track>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+
+    <DataTemplate x:Key="Row">
+      <Border Background="{StaticResource Card}" CornerRadius="8" Padding="12,9" Margin="0,0,0,6">
+        <Grid>
+          <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+          <TextBlock Text="{Binding Name}" TextWrapping="Wrap"/>
+          <TextBlock Grid.Column="1" Text="{Binding Time}" Foreground="{StaticResource Quiet}" Margin="12,0,0,0"/>
+          <TextBlock Grid.ColumnSpan="2" Margin="0,20,0,0" x:Name="Detail" Text="{Binding Detail}" Foreground="{StaticResource Quiet}" FontSize="12" TextWrapping="Wrap" Visibility="Collapsed"/>
+        </Grid>
+      </Border>
+      <DataTemplate.Triggers>
+        <DataTrigger Binding="{Binding HasDetail}" Value="True"><Setter TargetName="Detail" Property="Visibility" Value="Visible"/></DataTrigger>
+      </DataTemplate.Triggers>
+    </DataTemplate>
+  </Window.Resources>
+
+  <DockPanel x:Name="Root" Background="#14161B" TextElement.Foreground="#E7E9EE" LastChildFill="True">
+    <StackPanel DockPanel.Dock="Top" Margin="20,18,20,0">
+      <Border Background="{StaticResource Card}" CornerRadius="8" Padding="2">
+        <UniformGrid x:Name="Presets" Rows="1">
+          <RadioButton Style="{StaticResource Preset}" Content="Auto" ToolTip="Quiet while a game is open or something fills the screen, Full after 10 minutes without you, otherwise Normal"/>
+          <RadioButton Style="{StaticResource Preset}" Content="Pause"/>
+          <RadioButton Style="{StaticResource Preset}" Content="Quiet"/>
+          <RadioButton Style="{StaticResource Preset}" Content="Normal"/>
+          <RadioButton Style="{StaticResource Preset}" Content="Fast"/>
+          <RadioButton Style="{StaticResource Preset}" Content="Full"/>
+        </UniformGrid>
+      </Border>
+      <TextBlock x:Name="Says" Margin="4,10,4,0" TextWrapping="Wrap" MinHeight="36"/>
+
+      <Grid Margin="4,10,4,0">
+        <Grid.ColumnDefinitions><ColumnDefinition Width="126"/><ColumnDefinition/><ColumnDefinition Width="34"/></Grid.ColumnDefinitions>
+        <Grid.RowDefinitions><RowDefinition Height="30"/><RowDefinition Height="30"/></Grid.RowDefinitions>
+        <TextBlock Text="Jobs at once" VerticalAlignment="Center"/>
+        <Slider x:Name="Jobs" Grid.Column="1" Minimum="0" VerticalAlignment="Center"/>
+        <TextBlock x:Name="JobsText" Grid.Column="2" FontWeight="SemiBold" TextAlignment="Right" VerticalAlignment="Center"/>
+        <TextBlock Grid.Row="1" Text="Processor threads" VerticalAlignment="Center"/>
+        <Slider x:Name="Threads" Grid.Row="1" Grid.Column="1" VerticalAlignment="Center"/>
+        <TextBlock x:Name="ThreadsText" Grid.Row="1" Grid.Column="2" FontWeight="SemiBold" TextAlignment="Right" VerticalAlignment="Center"/>
+      </Grid>
+
+      <DockPanel Margin="4,14,0,4">
+        <Border DockPanel.Dock="Right" Background="{StaticResource Card}" CornerRadius="7" Padding="1">
+          <UniformGrid x:Name="Ranges" Rows="1" Width="236">
+            <RadioButton Style="{StaticResource Range}" Content="1 min" Tag="60"/>
+            <RadioButton Style="{StaticResource Range}" Content="10 min" Tag="600"/>
+            <RadioButton Style="{StaticResource Range}" Content="30 min" Tag="1800"/>
+            <RadioButton Style="{StaticResource Range}" Content="1 h" Tag="3600"/>
+          </UniformGrid>
+        </Border>
+        <TextBlock x:Name="When" VerticalAlignment="Center" Text="Load of the PC"/>
+      </DockPanel>
+      <StackPanel x:Name="Plots" Background="Transparent" Margin="4,0,0,0">
+        <DockPanel Margin="0,6,4,0"><TextBlock x:Name="CpuText" DockPanel.Dock="Right" Foreground="{StaticResource Quiet}"/><TextBlock Text="Processor"/></DockPanel>
+        <Border x:Name="CpuPlot" Height="58"/>
+        <DockPanel Margin="0,6,4,0"><TextBlock x:Name="RamText" DockPanel.Dock="Right" Foreground="{StaticResource Quiet}"/><TextBlock Text="Memory"/></DockPanel>
+        <Border x:Name="RamPlot" Height="58"/>
+        <DockPanel Margin="0,6,4,0"><TextBlock x:Name="GpuText" DockPanel.Dock="Right" Foreground="{StaticResource Quiet}"/><TextBlock Text="Graphics card"/></DockPanel>
+        <Border x:Name="GpuPlot" Height="58"/>
+        <Grid Margin="38,0,4,0" TextElement.FontSize="11" TextElement.Foreground="{StaticResource Quiet}">
+          <TextBlock x:Name="Left"/><TextBlock x:Name="Middle" HorizontalAlignment="Center"/><TextBlock Text="now" HorizontalAlignment="Right"/>
+        </Grid>
+      </StackPanel>
+    </StackPanel>
+
+    <ScrollViewer VerticalScrollBarVisibility="Auto" Margin="20,0,12,12" Focusable="False">
+      <StackPanel Margin="0,0,8,0">
+        <TextBlock x:Name="RunningHead" Style="{StaticResource Head}" Text="Running"/>
+        <ItemsControl x:Name="Running" ItemTemplate="{StaticResource Row}" Focusable="False"/>
+        <TextBlock x:Name="WaitingHead" Style="{StaticResource Head}" Text="Waiting"/>
+        <ItemsControl x:Name="Waiting" ItemTemplate="{StaticResource Row}" Focusable="False"/>
+      </StackPanel>
+    </ScrollViewer>
+  </DockPanel>
+</Window>

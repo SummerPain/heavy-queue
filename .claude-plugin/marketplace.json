@@ -1,0 +1,11 @@
+{
+  "name": "heavy-queue",
+  "owner": { "name": "SummerPain" },
+  "plugins": [
+    {
+      "name": "heavy-queue",
+      "source": "./",
+      "description": "One queue for the heavy jobs of all Claude sessions on a Windows PC, with a Load panel: /heavy-queue."
+    }
+  ]
+}

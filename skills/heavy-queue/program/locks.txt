@@ -1,0 +1,9 @@
+Locks of scripts that do not use the queue yet. The queue holds each of them during a turn, so those scripts wait for it, and it waits
+for them. One a line, with the whole path, and nothing before the first word:
+
+  folder C:\path\some.lock     a folder that the script makes as its lock
+  file C:\path\some.lock       a file that the script keeps open while it runs
+  new C:\path\some.lock        a file that the script creates, and deletes at the end
+  batch-unity                  also wait for a batch-mode Unity that no lock and no job of the queue knows about
+
+These four are examples: a line that starts with a space is not read. Delete a line once its script uses the queue itself.

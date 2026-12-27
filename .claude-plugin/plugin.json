@@ -1,0 +1,8 @@
+{
+  "name": "heavy-queue",
+  "description": "One queue for the heavy jobs of all Claude sessions on a Windows PC, with a Load panel where you set how much may run while you work or play.",
+  "author": { "name": "SummerPain" },
+  "repository": "https://github.com/SummerPain/heavy-queue",
+  "license": "MIT",
+  "keywords": ["windows", "queue", "builds", "performance", "parallel-sessions"]
+}

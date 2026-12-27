@@ -1,0 +1,20 @@
+# Which programs count as a game for the level Auto. A line is a part of the program's path (or, without a backslash, of its file name);
+# "not" takes programs out again. Anything that fills the whole screen counts without being listed here. Read again every few seconds.
+# Add the folders of games that live elsewhere.
+\steamapps\common\
+\Epic Games\
+\GOG Games\
+\Riot Games\
+\EA Games\
+\XboxGames\
+\Roblox\Versions\
+\Games\
+
+not launcher
+not \Epic Games\Launcher\
+not \Epic Games\UE_
+not \steamapps\common\wallpaper_engine\
+not \steamapps\common\Blender\
+not RobloxStudio
+not RiotClient
+not LeagueClient
