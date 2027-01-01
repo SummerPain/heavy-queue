@@ -39,12 +39,28 @@ public static class Presence
 
     static Level Of(int jobs, int cores, string why) { Level l = Level.Of(jobs, cores); l.Why = why; return l; }
 
-    // For the checks: state\pretend.txt in a home of their own, "front Chess", "open Chess", "away 12" or "here".
-    static bool Pretended(string state, ref string front, ref string open, ref double idle)
+    /// The game or the full screen that Auto steps back for, null when there is none.
+    public static string Game(string state)
+    {
+        string front = null, open = null;
+        double idle = 0;
+        if (!Pretended(state, ref front, ref open, ref idle)) Look(Path.Combine(state, @"..\games.txt"), out front, out open);
+        return front != null ? front + " is in front" : open != null ? open + " is open" : null;
+    }
+
+    /// For the checks: state\pretend.txt in a home of their own, "front Chess", "open Chess", "busy film", "away 12" or "here".
+    public static string Pretend(string state)
     {
         string file = Path.Combine(state, "pretend.txt");
-        if (Environment.GetEnvironmentVariable("HEAVY_HOME") == null || !File.Exists(file)) return false;
-        string[] t = File.ReadAllText(file).Trim().Split(' ');
+        if (Environment.GetEnvironmentVariable("HEAVY_HOME") == null || !File.Exists(file)) return null;
+        return Heavy.Read(file).Trim();
+    }
+
+    static bool Pretended(string state, ref string front, ref string open, ref double idle)
+    {
+        string what = Pretend(state);
+        if (what == null) return false;
+        string[] t = what.Split(' ');
         idle = t[0] == "away" ? double.Parse(t[1]) : 0;
         if (t[0] == "front") front = t[1];
         if (t[0] == "open") open = t[1];

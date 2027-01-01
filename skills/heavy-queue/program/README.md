@@ -5,6 +5,7 @@ test suites, headless browsers. The user sets how many run at once and how much 
 
 ```
 heavy run --name "Shop: page checks" --minutes 20 -- powershell -File tools/check.ps1 ...
+heavy run --name "Shop: frame times" --kind measure -- ...      a measurement of speed: runs alone, and only on a calm PC
 heavy status            the level, what runs and whether it seems to hang, who waits and why, which other locks are held (--json for programs)
 ```
 
@@ -22,7 +23,7 @@ A PowerShell script that holds the turn itself:
 
 ```powershell
 . "$env:USERPROFILE\tools\heavy\heavy.ps1"
-Enter-Heavy 'Shop: page checks'     # -WaitMinutes 120, -MinFreeGB 6, -Key, -MinGpuGB 4, -Log, -WithShell: give up when the shell that started it ends
+Enter-Heavy 'Shop: page checks'     # -WaitMinutes 120, -MinFreeGB 6, -Key, -Kind measure, -MinGpuGB 4, -Log, -WithShell: give up when the shell that started it ends
 try { ... } finally { Exit-Heavy }
 ```
 
@@ -77,6 +78,34 @@ When memory runs out, the last job that `heavy run` started is stopped first.
 A waiting job that has to be started again keeps its place with `HEAVY_ASKED` set to the time that `heavy status` shows for it
 (`HEAVY_ASKED=2027-01-31T10:08:20`). For nothing else.
 
+## Measurements
+
+There are two kinds of jobs, ordinary ones and measurements: `--kind measure`, `-Kind measure`, or the environment variable
+`HEAVY_KIND=measure` (which reaches a script that knows nothing of it). Beside any other load the numbers of a measurement say nothing, so:
+
+- **It runs alone**, whatever the level says. Nothing starts beside it, and it starts beside nothing.
+- **At first it stands at the end of the queue**, behind jobs that asked after it, and does not start there even when nothing else waits.
+- **On a calm PC it goes to the front.** It starts when what runs has ended and the PC has settled for half a minute; until then nothing
+  else starts, so places can stay empty for as long as the longest running job takes. Several measurements go in the order of asking.
+- **When a load comes back while it waits, it goes to the end again** and the others pass.
+
+Calm means that for half a minute none of this was so. The panel and `heavy status` say which one it is:
+
+| What | When |
+| --- | --- |
+| `Chess is open` | A game is open or something fills the screen, the same as for Auto. |
+| `film loads the processor` | One program outside the queue uses 15 % of the processor (a service of Windows 30 %), or all programs together 30 %, twice in a row, looked at every 5 seconds. At least two and four whole threads. |
+| `film loads the graphics card` | Programs outside the queue use 25 % of the graphics card, in the same way. Any maker's card. |
+| `the level gives only 4 of 20 threads` | It needs all threads, or it would measure the slow cores. |
+| `locked in the Load panel` | The user's lock. |
+
+**The lock** is a button in the panel, for when the user works at the PC in a way that none of this notices. While it is closed no measurement
+starts; ordinary jobs go on. It is the file `state\measure-lock.txt`, stays until the user opens it, and is theirs like the level.
+
+The time under a load or the lock does not count as waiting (`--wait`), like a pause. When one of them comes while a measurement runs, that one
+goes on, but the panel marks it `disturbed at 14:05 (Chess is in front)` and its output ends with the same: repeat it. A measurement inside the
+turn of an ordinary job is not alone and says so; start the whole job as a measurement then.
+
 ## Jobs that seem to hang
 
 The holder of a turn looks at its job every 5 seconds. The panel (in yellow) and `heavy status` (behind `!`) then say:
@@ -116,9 +145,13 @@ would wait for its own turn to end. Start it the way its project does.
 - A lock of another tool that is older than 6 hours and has no process behind it is passed by with a message, never deleted. A lock folder
   whose `owner.txt` begins with `runner=<process>`, and maybe `<program>=<process>` after it, is cleared once neither runs.
 - `state\history.tsv`: start, name, seconds waited, seconds run, exit code (only for `heavy run`), most memory in GB.
+- A measurement takes all four places, so nobody can start beside it, also a program from before there were measurements. It decides itself
+  whether it stands first or last and writes that into its file in `state\queue\`; the others read it there.
 
 ## Limits
 
+- What disk and network do is not seen as a load, and a heavy program that always ends within a few seconds can be missed: that is what the
+  lock is for.
 - 64-bit Windows 10 or 11. A processor with more than 64 threads gives the jobs its first 64.
 - The programs are built on this PC and not signed. Smart App Control, where it is on, may refuse to run them.
 - The queue knows only what is started through it or listed in `locks.txt`.

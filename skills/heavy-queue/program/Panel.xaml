@@ -6,6 +6,8 @@
     <SolidColorBrush x:Key="Card" Color="#1D2027"/>
     <SolidColorBrush x:Key="Line" Color="#333844"/>
     <SolidColorBrush x:Key="Accent" Color="#F2A33A"/>
+    <SolidColorBrush x:Key="Measure" Color="#6CB8F5"/>
+    <SolidColorBrush x:Key="Calm" Color="#5CC98A"/>
 
     <Style x:Key="Head" TargetType="TextBlock">
       <Setter Property="Foreground" Value="{StaticResource Quiet}"/>
@@ -87,6 +89,35 @@
       </Setter>
     </Style>
 
+    <Style x:Key="Lock" TargetType="ToggleButton">
+      <Setter Property="Foreground" Value="#C9CEDA"/>
+      <Setter Property="FontSize" Value="12"/>
+      <Setter Property="Cursor" Value="Hand"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="ToggleButton">
+            <Border x:Name="Box" Background="#2A2E38" CornerRadius="6" Padding="10,6" MinWidth="84" BorderThickness="1" BorderBrush="Transparent">
+              <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
+                <TextBlock x:Name="Sign" Text="&#xE785;" FontFamily="Segoe MDL2 Assets" VerticalAlignment="Center" Margin="0,0,7,0"/>
+                <TextBlock x:Name="Word" Text="Lock"/>
+              </StackPanel>
+            </Border>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Box" Property="Background" Value="#3A404E"/></Trigger>
+              <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Box" Property="BorderBrush" Value="#F2A33A"/></Trigger>
+              <Trigger Property="IsChecked" Value="True">
+                <Setter TargetName="Box" Property="Background" Value="#F2A33A"/>
+                <Setter TargetName="Sign" Property="Text" Value="&#xE72E;"/>
+                <Setter TargetName="Word" Property="Text" Value="Locked"/>
+                <Setter Property="Foreground" Value="#1A1205"/>
+                <Setter Property="FontWeight" Value="SemiBold"/>
+              </Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+
     <Style TargetType="ScrollBar">
       <Setter Property="Width" Value="8"/>
       <Setter Property="Template">
@@ -105,16 +136,22 @@
     <DataTemplate x:Key="Row">
       <Border Background="{StaticResource Card}" CornerRadius="8" Padding="12,9" Margin="0,0,0,6">
         <Grid>
-          <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+          <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+          <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
           <TextBlock Text="{Binding Name}" TextWrapping="Wrap"/>
-          <TextBlock Grid.Column="1" Text="{Binding Time}" Foreground="{StaticResource Quiet}" Margin="12,0,0,0"/>
-          <StackPanel Grid.ColumnSpan="2" Margin="0,20,0,0">
+          <Border x:Name="Measure" Grid.Column="1" BorderBrush="{StaticResource Measure}" BorderThickness="1" CornerRadius="4" Padding="5,0,5,1" Margin="12,0,0,0" VerticalAlignment="Top" Visibility="Collapsed"
+                  ToolTip="Runs alone, whatever the level says, and only while nothing else loads the PC">
+            <TextBlock Text="measurement" Foreground="{StaticResource Measure}" FontSize="11"/>
+          </Border>
+          <TextBlock Grid.Column="2" Text="{Binding Time}" Foreground="{StaticResource Quiet}" Margin="12,0,0,0"/>
+          <StackPanel Grid.Row="1" Grid.ColumnSpan="3" Margin="0,2,0,0">
             <TextBlock x:Name="Detail" Text="{Binding Detail}" Foreground="{StaticResource Quiet}" FontSize="12" TextWrapping="Wrap" Visibility="Collapsed"/>
             <TextBlock x:Name="Warning" Text="{Binding Warning}" Foreground="#FBC94A" FontSize="12" TextWrapping="Wrap" Margin="0,2,0,0" Visibility="Collapsed"/>
           </StackPanel>
         </Grid>
       </Border>
       <DataTemplate.Triggers>
+        <DataTrigger Binding="{Binding Measure}" Value="True"><Setter TargetName="Measure" Property="Visibility" Value="Visible"/></DataTrigger>
         <DataTrigger Binding="{Binding HasDetail}" Value="True"><Setter TargetName="Detail" Property="Visibility" Value="Visible"/></DataTrigger>
         <DataTrigger Binding="{Binding HasWarning}" Value="True"><Setter TargetName="Warning" Property="Visibility" Value="Visible"/></DataTrigger>
       </DataTemplate.Triggers>
@@ -168,6 +205,19 @@
           <TextBlock x:Name="Left"/><TextBlock x:Name="Middle" HorizontalAlignment="Center"/><TextBlock Text="now" HorizontalAlignment="Right"/>
         </Grid>
       </StackPanel>
+
+      <Border Background="{StaticResource Card}" CornerRadius="8" Padding="12,9" Margin="0,14,0,0"
+              ToolTip="A measurement of speed runs alone. While a game is open or other programs load the PC it waits behind all other jobs, otherwise it goes before them">
+        <DockPanel>
+          <ToggleButton x:Name="Lock" DockPanel.Dock="Right" Style="{StaticResource Lock}" VerticalAlignment="Center" Margin="12,0,0,0"
+                        ToolTip="While this is locked no measurement starts, the other jobs go on. For when you use the PC and the queue does not notice it. A measurement that runs already goes on"/>
+          <Ellipse x:Name="CalmDot" Width="9" Height="9" Margin="0,5,10,0" VerticalAlignment="Top"/>
+          <StackPanel>
+            <TextBlock x:Name="CalmText" TextWrapping="Wrap"/>
+            <TextBlock x:Name="CalmDetail" Foreground="{StaticResource Quiet}" FontSize="12" TextWrapping="Wrap" Margin="0,2,0,0"/>
+          </StackPanel>
+        </DockPanel>
+      </Border>
     </StackPanel>
 
     <ScrollViewer VerticalScrollBarVisibility="Auto" Margin="20,0,12,12" Focusable="False">

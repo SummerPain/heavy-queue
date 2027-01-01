@@ -1,6 +1,7 @@
 """Checks of heavy.exe, each in a home of its own, so the real queue and the real locks are never touched.
     python test_heavy.py            the installed programs, all checks side by side (about 20 s)
     python test_heavy.py FOLDER     those that "install.ps1 -To FOLDER" put there
+    python test_heavy.py FOLDER measure game      only the checks with one of these words in their name
 """
 import json, os, shutil, struct, subprocess, sys, tempfile, time, traceback
 from concurrent.futures import ThreadPoolExecutor
@@ -21,8 +22,8 @@ class Box:
         (self.dir / "home/locks.txt").write_text(locks.replace("@", str(self.dir)), encoding="ascii")
         shutil.copy(EXE, self.dir / "home/heavy.exe")
         shutil.copy(HERE / "heavy.ps1", self.dir / "home/heavy.ps1")
-        self.env = {**os.environ, "HEAVY_HOME": str(self.dir / "home"), "HEAVY_SETTLE": "0"}
-        for name in ("HEAVY_TURN", "HEAVY_KEY", "HEAVY_ASKED"):
+        self.env = {**os.environ, "HEAVY_HOME": str(self.dir / "home"), "HEAVY_SETTLE": "0", "HEAVY_CALM": "1"}
+        for name in ("HEAVY_TURN", "HEAVY_KEY", "HEAVY_KIND", "HEAVY_ASKED"):
             self.env.pop(name, None)
         self.log = self.dir / "log.txt"
         self.procs = []
@@ -469,6 +470,148 @@ def a_busy_job_is_marked_only_when_its_log_stands_still(b):
     assert a.wait(20) == 0 and c.wait(20) == 0
 
 
+# ---------------------------------------------------------------- measurements; 1 s stands for the half minute of calm
+
+MEASURE = ("--kind", "measure")
+
+
+def user(b, what):
+    """What the programs are told about the PC: "here" is a calm one."""
+    f = b.dir / "home/state/pretend.txt"
+    f.parent.mkdir(exist_ok=True)
+    for _ in range(100):
+        try:
+            return f.write_text(what)
+        except PermissionError:    # read this moment
+            time.sleep(0.02)
+    raise AssertionError("pretend.txt could not be written")
+
+
+def waits(b, name):
+    return next((w["why"] for w in b.status()["waiting"] if w["name"] == name), "")
+
+
+def a_measurement_goes_first_and_alone_on_a_calm_pc(b):
+    user(b, "here")
+    b.level(4)
+    ps = [b.start("a: 1", mark("a1", 6))]
+    b.until(lambda: names(b)[0] == ["a: 1"])
+    ps.append(b.start("a: 2", mark("a2", 0.3)))
+    b.until(lambda: names(b)[1] == ["a: 2"])
+    ps.append(b.start("m: 1", mark("m", 2), *MEASURE))
+    b.until(lambda: names(b)[1] == ["m: 1", "a: 2"])
+    assert "first in the queue, starts when nothing else runs: a: 1" in waits(b, "m: 1"), waits(b, "m: 1")
+    ps.append(b.start("c: 1", mark("c", 0.3)))    # could go beside a: 1, but not past the measurement
+    b.until(lambda: "m: 1 (measurement), which goes first" in waits(b, "c: 1"))
+    b.until(lambda: names(b)[0] == ["m: 1"])
+    time.sleep(1.2)
+    assert names(b) == (["m: 1"], ["a: 2", "c: 1"]), names(b)
+    assert [p.wait(20) for p in ps] == [0] * 4
+    assert b.log.read_text().split()[:4] == ["+a1", "-a1", "+m", "-m"], b.log.read_text()
+
+
+def while_a_game_is_open_a_measurement_waits_behind_all(b):
+    user(b, "open Chess")
+    b.level(1)
+    m = b.start("m: 1", mark("m", 0.2), *MEASURE, "--wait", "0.1")    # 6 s, which do not count while the game is open
+    b.until(lambda: waits(b, "m: 1") == "at the end of the queue: Chess is open")
+    a, c = b.start("a: 1", mark("a", 3)), b.start("c: 1", mark("c", 3))
+    b.until(lambda: len(names(b)[1]) == 2)
+    assert names(b)[1][1] == "m: 1", names(b)
+    assert a.wait(20) == 0 and c.wait(20) == 0
+    time.sleep(2)
+    assert m.poll() is None and "+m" not in b.log.read_text(), "it ran beside a game, or gave up"
+    user(b, "here")
+    assert m.wait(10) == 0
+    assert b.log.read_text().split()[4:] == ["+m", "-m"], b.log.read_text()
+
+
+def other_load_puts_a_measurement_back(b):
+    user(b, "here")
+    b.level(2)
+    a = b.start("a: 1", mark("a", 9))
+    b.until(lambda: names(b)[0])
+    m = b.start("m: 1", mark("m", 0.2), *MEASURE)
+    b.until(lambda: "first in the queue" in waits(b, "m: 1"))
+    c = b.start("c: 1", mark("c", 0.2))
+    time.sleep(2)
+    assert "+c" not in b.log.read_text()
+    user(b, "busy film")
+    assert c.wait(8) == 0 and a.poll() is None, "the job behind it did not pass"
+    assert waits(b, "m: 1") == "at the end of the queue: film loads the processor", waits(b, "m: 1")
+    user(b, "here")
+    assert m.wait(20) == 0 and a.wait(1) == 0
+    assert b.log.read_text().split() == ["+a", "+c", "-c", "-a", "+m", "-m"], b.log.read_text()
+
+
+def a_disturbed_measurement_says_so(b):
+    user(b, "here")
+    m = b.start("m: 1", mark("m", 5), *MEASURE)
+    b.until(lambda: names(b)[0])
+    time.sleep(1)
+    assert why(b, "m: 1") == "", why(b, "m: 1")
+    user(b, "front Chess")
+    b.until(lambda: why(b, "m: 1").startswith("disturbed at ") and "(Chess is in front)" in why(b, "m: 1"), 4)
+    user(b, "here")
+    t = out(m)
+    assert m.returncode == 0 and "disturbed at" in t and "take its numbers with care" in t, t
+
+
+def the_users_lock_holds_measurements_back_and_nothing_else(b):
+    user(b, "here")
+    lock = b.dir / "home/state/measure-lock.txt"
+    press = lambda: subprocess.run([str(HERE / "load.exe"), "--shot", str(b.dir / "panel.png"), "Lock"], env=b.env, creationflags=HIDE, timeout=30)
+    press()
+    assert lock.exists() and b.status()["locked"]
+    b.level(1)    # the level does not touch it
+    m = b.start("m: 1", mark("m", 0.2), *MEASURE, "--wait", "0.1")    # 6 s, which do not count while it is locked
+    b.until(lambda: waits(b, "m: 1") == "at the end of the queue: locked in the Load panel")
+    a, c = b.start("a: 1", mark("a", 3)), b.start("c: 1", mark("c", 3))
+    assert a.wait(20) == 0 and c.wait(20) == 0
+    assert m.poll() is None and "+m" not in b.log.read_text()
+    press()
+    assert not lock.exists() and not b.status()["locked"]
+    assert m.wait(10) == 0
+
+
+def a_measurement_waits_for_all_threads(b):
+    user(b, "here")
+    b.level(1, 2)
+    m = b.start("m: 1", mark("m", 0.2), *MEASURE)
+    b.until(lambda: "the level gives only 2 of %d threads" % THREADS in waits(b, "m: 1"))
+    b.level(1, THREADS)
+    assert m.wait(10) == 0
+
+
+def a_measurement_is_named_in_four_ways(b):
+    user(b, "here")
+    kind = lambda: (b.status()["running"] or {}).get("kind")
+    for how in ({}, {"HEAVY_KIND": "measure"}):
+        p = b.start("m: 1", mark("m", 1.5), *(() if how else MEASURE), env=how)
+        b.until(kind)
+        assert kind() == "measure" and p.wait(10) == 0
+    ps = b.dir / "s.ps1"
+    ps.write_text(f". '{b.dir}\\home\\heavy.ps1'\nEnter-Heavy 'ps: job' -MinFreeGB 0.1 -MinGpuGB 0 -Kind measure\nStart-Sleep 2\nExit-Heavy\n")
+    p = subprocess.Popen(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(ps)], env=b.env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, creationflags=HIDE)
+    b.procs.append(p)
+    b.until(kind, 20)
+    assert kind() == "measure", kind()
+    out(p)
+    p = b.start("m: 1", mark("m", 0.1), "--kind", "quick")
+    assert "measure or ordinary, not quick" in out(p) and p.returncode == 64
+    # inside an ordinary turn it cannot be alone
+    inner = f"import subprocess,sys;print(subprocess.run([r'{EXE}','run','--name','in','--kind','measure','--',sys.executable,'-c','1'],capture_output=True).stdout.decode())"
+    assert "inside the turn of an ordinary job" in out(b.start("a: 1", inner))
+
+
+def real_load_of_the_pc_is_seen_by_a_measurement(b):
+    for _ in range(max(3, THREADS // 5) + 1):
+        b.procs.append(subprocess.Popen([PY, "-c", "import time\n" + BUSY % 14], creationflags=HIDE | 0x4000))    # below normal
+    b.start("m: 1", mark("m", 0.1), *MEASURE, env={"HEAVY_CALM": "4"})
+    b.until(lambda: any(s in waits(b, "m: 1") for s in ("loads the processor", "loads the graphics card", "is open", "is in front")), 9)
+    assert not b.log.exists()
+
+
 LOCKS = "folder @\\lab.lock\nfile @\\hot.lock\nnew @\\HEAVY.lock\n"
 
 
@@ -546,8 +689,11 @@ CHECKS = [(f, "") for f in (passes_output_arguments_and_exit_code, one_at_a_time
           a_powershell_holder_follows_the_level_too, a_pause_starts_nothing_and_counts_for_nobody, fewer_threads_give_a_job_more_time,
           a_restarted_waiter_keeps_its_place, auto_follows_what_the_user_does, the_load_is_noted_once_a_second_whoever_does_it,
           a_silent_job_is_marked_until_it_works_again, a_silent_powershell_holder_is_marked_too, an_open_message_window_is_told,
-          a_silent_job_tells_who_it_waits_for, a_busy_job_is_marked_only_when_its_log_stands_still)]
+          a_silent_job_tells_who_it_waits_for, a_busy_job_is_marked_only_when_its_log_stands_still,
+          a_measurement_goes_first_and_alone_on_a_calm_pc, while_a_game_is_open_a_measurement_waits_behind_all, other_load_puts_a_measurement_back,
+          a_disturbed_measurement_says_so, the_users_lock_holds_measurements_back_and_nothing_else, a_measurement_waits_for_all_threads, a_measurement_is_named_in_four_ways, real_load_of_the_pc_is_seen_by_a_measurement)]
 CHECKS += [(f, LOCKS) for f in (the_first_place_alone_holds_the_other_tools_locks, holds_the_other_tools_locks, killed_owner_leaves_no_other_lock, waits_for_the_other_tools, clears_dead_and_passes_forgotten_locks)]
+CHECKS = [c for c in CHECKS if not sys.argv[2:] or any(word in c[0].__name__ for word in sys.argv[2:])]
 
 
 def one(check):
@@ -563,7 +709,7 @@ def one(check):
 
 
 if __name__ == "__main__":
-    with ThreadPoolExecutor(6) as pool:
+    with ThreadPoolExecutor(max(6, THREADS * 2 // 3)) as pool:    # they mostly wait
         results = list(pool.map(one, CHECKS))
     for ok, line in results:
         print(line)

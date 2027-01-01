@@ -1,7 +1,7 @@
 // The Load panel: the user sets here how much the heavy jobs of all sessions may take, and sees what runs and why the others wait.
 // It only writes state\level.txt; the queue itself follows that file, so the level stays when the panel is closed.
 //   load.exe                      the window
-//   load.exe --shot FILE [NAME…]  for checks: no window, presses the buttons NAME ("Fast", "1 h"), puts the mouse on piece N of the curves
+//   load.exe --shot FILE [NAME…]  for checks: no window, presses the buttons NAME ("Fast", "1 h", "Lock"), puts the mouse on piece N of the curves
 //                                 ("at=N"), waits two seconds and saves a picture
 using System;
 using System.Collections.Generic;
@@ -13,6 +13,7 @@ using System.Runtime.InteropServices;
 using System.Threading;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Markup;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
@@ -23,10 +24,11 @@ public class Row
     public string Name { get; set; }
     public string Time { get; set; }
     public string Detail { get; set; }
-    public string Warning { get; set; }   // it seems to hang
+    public string Warning { get; set; }   // it seems to hang, or it is a measurement that was disturbed
+    public bool Measure { get; set; }
     public bool HasWarning { get { return !string.IsNullOrEmpty(Warning); } }
     public bool HasDetail { get { return !string.IsNullOrEmpty(Detail); } }
-    public override bool Equals(object o) { var r = o as Row; return r != null && r.Name == Name && r.Time == Time && r.Detail == Detail && r.Warning == Warning; }
+    public override bool Equals(object o) { var r = o as Row; return r != null && r.Name == Name && r.Time == Time && r.Detail == Detail && r.Warning == Warning && r.Measure == Measure; }
     public override int GetHashCode() { return (Name ?? "").GetHashCode(); }
 }
 
@@ -65,6 +67,14 @@ public class Panel
             b.Click += (s, e) => Choose(p());
         }
         foreach (RadioButton b in Buttons("Ranges")) { int seconds = int.Parse((string)b.Tag); b.Click += (s, e) => Over(seconds); }
+        Get<ToggleButton>("Lock").Click += (s, e) =>
+        {
+            try { Outside.Locked = !Outside.Locked; }
+            catch (IOException x) { Get<TextBlock>("Says").Text = "The lock was not changed: " + x.Message; }
+            catch (UnauthorizedAccessException x) { Get<TextBlock>("Says").Text = "The lock was not changed: " + x.Message; }
+            Get<ToggleButton>("Lock").IsChecked = Outside.Locked;
+            Look();
+        };
         Get<Border>("CpuPlot").Child = graphs[0]; Get<Border>("RamPlot").Child = graphs[1]; Get<Border>("GpuPlot").Child = graphs[2];
         var plots = Get<FrameworkElement>("Plots");
         plots.MouseMove += (s, e) => { hover = graphs[0].At(e.GetPosition(graphs[0]).X); Plot(); };
@@ -122,7 +132,7 @@ public class Panel
 
     // ------------------------------------------------------------------ once a second
 
-    class Seen { public List<Row> Running, Waiting; public double FreeGB; public double? GpuFree; public Curve Curve; }
+    class Seen { public List<Row> Running, Waiting; public double FreeGB; public double? GpuFree; public Curve Curve; public string Hinders, Besides; }
 
     int looking;
 
@@ -174,15 +184,18 @@ public class Panel
                 catch (System.ComponentModel.Win32Exception) { }
             string detail = pids.Count == 0 ? "Its processes are not known, so the threads do not reach it"
                 : string.Format(CultureInfo.InvariantCulture, "{0:0} % of the CPU, {1:0.0} GB of memory", 100 * cpu / Math.Max(0.2, seconds) / Cores.Count, gb);
-            return new Row { Name = r.Name, Time = Span(now - r.Since), Detail = detail, Warning = Big(r.Reason) };
+            return new Row { Name = r.Name, Time = Span(now - r.Since), Detail = detail, Warning = Big(r.Reason), Measure = r.Measure };
         }).ToList();
         foreach (int gone in spent.Keys.Where(p => !alive.Contains(p)).ToList()) spent.Remove(gone);
 
+        Outside.Look(Heavy.State);
+        var besides = new[] { Outside.Cpu < 0 ? "" : "CPU " + Percent((float)Outside.Cpu), Outside.Card < 0 ? "" : "GPU " + Percent((float)Outside.Card) }.Where(x => x != "");
         long second = History.Now;
         return new Seen
         {
+            Hinders = Outside.Hinders(Level.Read(Heavy.State)), Besides = string.Join(", ", besides),
             Running = running, FreeGB = Heavy.FreeGB(), GpuFree = Gpu.FreeGB(), Curve = Curve.Of(History.Read(Heavy.State, second), second, range),
-            Waiting = Heavy.Waiting().Select(w => new Row { Name = w.Name, Time = Span(now - w.Since), Detail = Big(w.Reason) }).ToList()
+            Waiting = Heavy.Waiting().Select(w => new Row { Name = w.Name, Time = Span(now - w.Since), Detail = Big(w.Reason), Measure = w.Measure }).ToList()
         };
     }
 
@@ -197,7 +210,15 @@ public class Panel
         seen = s;
         Plot();
         Fill("Running", s.Running, s.Running.Count == 0 ? "Nothing runs" : "Running");
-        Fill("Waiting", s.Waiting, s.Waiting.Count == 0 ? "Nobody waits" : "Waiting: " + s.Waiting.Count);
+        int measurements = s.Waiting.Count(w => w.Measure);
+        Fill("Waiting", s.Waiting, s.Waiting.Count == 0 ? "Nobody waits" : "Waiting: " + s.Waiting.Count + (measurements == 0 ? "" : ", measurements among them: " + measurements));
+        // Where measurements stand now.
+        bool measuring = s.Running.Any(r => r.Measure), locked = Outside.Locked;
+        Get<ToggleButton>("Lock").IsChecked = locked;
+        Get<System.Windows.Shapes.Ellipse>("CalmDot").Fill = (Brush)window.FindResource(measuring ? "Measure" : s.Hinders == null ? "Calm" : s.Hinders == Outside.Settling ? "Quiet" : "Accent");
+        Get<TextBlock>("CalmText").Text = measuring ? "A measurement runs alone" + (locked ? ", the next ones are locked" : "") : locked ? "Measurements are locked"
+            : s.Hinders == null ? "Calm: measurements go first" : "Measurements wait: " + s.Hinders;
+        Get<TextBlock>("CalmDetail").Text = s.Besides == "" ? "" : "Besides the queue: " + s.Besides;
     }
 
     Seen seen;
@@ -264,7 +285,8 @@ public class Panel
     {
         root.Measure(new Size(444, 900)); root.Arrange(new Rect(0, 0, 444, 900));
         foreach (RadioButton b in Buttons("Presets").Concat(Buttons("Ranges")))
-            if (press.Contains((string)b.Content)) b.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+            if (press.Contains((string)b.Content)) b.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+        if (press.Contains("Lock")) Get<ToggleButton>("Lock").RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
         foreach (string p in press.Where(p => p.StartsWith("at="))) hover = int.Parse(p.Substring(3));
         var end = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2.2) };
         end.Tick += (s, e) =>

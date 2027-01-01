@@ -16,7 +16,7 @@ if (-not (Test-Path "$net\csc.exe") -or -not (Test-Path "$net\WPF\PresentationFr
 }
 
 $from = Join-Path $PSScriptRoot 'program'
-$queue = 'Heavy.cs', 'Level.cs', 'Presence.cs', 'History.cs', 'Pulse.cs'
+$queue = 'Heavy.cs', 'Level.cs', 'Presence.cs', 'Outside.cs', 'History.cs', 'Pulse.cs'
 $panel = 'Panel.cs', 'Graph.cs'
 
 # The version is a fingerprint of what gets installed, line ends left out: git may change those.

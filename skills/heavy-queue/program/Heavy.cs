@@ -50,14 +50,16 @@ public static class Heavy
         public DateTime Since;
         public int Pid, Place;
         public bool Run;   // started by "heavy run", which can stop it
+        public bool Measure, First;   // a measurement runs alone. First: nothing else loads the PC, so it goes before the others, not behind them
+        public string Called { get { return Name + (Measure ? " (measurement)" : ""); } }
 
         // The first word, if a colon follows: "Shop v2: page checks" and "Shop: build" are one project.
         string Project { get { int i = Name.IndexOf(':'); return i < 1 ? null : Name.Substring(0, i).Trim().Split(' ')[0].ToLowerInvariant(); } }
 
-        /// May not run beside the other one. A name without a project runs beside nobody.
+        /// May not run beside the other one. A measurement and a name without a project run beside nobody.
         public bool Clashes(Asked o)
         {
-            if (Project == null || o.Project == null || Keys.Intersect(o.Keys, StringComparer.OrdinalIgnoreCase).Any()) return true;
+            if (Measure || o.Measure || Project == null || o.Project == null || Keys.Intersect(o.Keys, StringComparer.OrdinalIgnoreCase).Any()) return true;
             return Project == o.Project && (Keys.Length == 0 || o.Keys.Length == 0);
         }
     }
@@ -66,11 +68,12 @@ public static class Heavy
 
     /// Waits for the turn and takes it. For PowerShell scripts that hold the turn themselves (heavy.ps1).
     /// Returns null, or the reason it gave up: after waitMinutes, or with withShell when the shell that started this process ends.
-    public static string Enter(string name, double waitMinutes, double minFreeGB, bool withShell, string keys, double minGpuGB, string log)
+    public static string Enter(string name, double waitMinutes, double minFreeGB, bool withShell, string keys, double minGpuGB, string log, string kind)
     {
+        bool measure = IsMeasure(kind);
         Process parent = withShell ? Parent() : null;
         Away.Desktop();   // an error here comes before the turn is taken
-        string refused = Enter(name, waitMinutes, minFreeGB, () => parent != null && parent.HasExited, keys, minGpuGB, false);
+        string refused = Enter(name, waitMinutes, minFreeGB, () => parent != null && parent.HasExited, keys, minGpuGB, measure, false);
         if (refused != null || nested) return refused;
         Away.Children(true);
         if (own == IntPtr.Zero) own = Job.Own();
@@ -78,45 +81,74 @@ public static class Heavy
         return null;
     }
 
+    // "measure" or "ordinary"; without it the environment variable HEAVY_KIND, which reaches a script that knows nothing of it.
+    static bool IsMeasure(string kind)
+    {
+        if (string.IsNullOrEmpty(kind)) kind = Environment.GetEnvironmentVariable("HEAVY_KIND");
+        if (string.IsNullOrEmpty(kind) || kind == "ordinary") return false;
+        if (kind == "measure") return true;
+        throw new ArgumentException("the kind of a job is measure or ordinary, not " + kind);
+    }
+
     static IntPtr own;   // the job object this PowerShell process is in once it has held a turn, with everything it starts
 
-    static string Enter(string name, double waitMinutes, double minFreeGB, Func<bool> stop, string keys, double minGpuGB, bool run)
+    static string Enter(string name, double waitMinutes, double minFreeGB, Func<bool> stop, string keys, double minGpuGB, bool measure, bool run)
     {
         if (held.Count > 0) return null;
-        if (InsideATurn()) { nested = true; return null; }
+        if (InsideATurn())
+        {
+            nested = true;
+            if (measure && !Running().Any(r => r.Measure)) Say("this measurement is inside the turn of an ordinary job, so others may run beside it");
+            return null;
+        }
         name = Regex.Replace(name.Replace('|', '/'), @"\s+", " ").Trim();
         if (string.IsNullOrEmpty(keys)) keys = Environment.GetEnvironmentVariable("HEAVY_KEY");
         keys = string.Join(",", SplitKeys((keys ?? "").Replace('|', '/')));
         Directory.CreateDirectory(QueueDir);
         asked = AskedBefore() ?? DateTime.Now;
         int pid = Process.GetCurrentProcess().Id;
-        string ticket = Path.Combine(QueueDir, asked.ToString("yyyyMMdd-HHmmss-fff", CultureInfo.InvariantCulture) + "-" + pid + Ticket);
-        var me = new Asked { Name = name, Keys = SplitKeys(keys), File = Path.GetFileName(ticket) };
-        using (var paper = (Held)Opened(ticket, FileMode.CreateNew, FileShare.ReadWrite | FileShare.Delete, FileOptions.DeleteOnClose, name + "\n" + keys + "\n"))
+        string ticket = Path.Combine(QueueDir, asked.ToString("yyyyMMdd-HHmmss-fff", CultureInfo.InvariantCulture) + "-" + pid + (measure ? MeasureTicket : Ticket));
+        var me = new Asked { Name = name, Keys = SplitKeys(keys), File = Path.GetFileName(ticket), Measure = measure };
+        using (var paper = (Held)Opened(ticket, FileMode.CreateNew, FileShare.ReadWrite | FileShare.Delete, FileOptions.DeleteOnClose, Text(me, "")))
         {
             var locks = OtherLocks();
             string said = "";
             int place = 0;
-            DateTime end = DateTime.Now.AddMinutes(waitMinutes), looked = DateTime.Now;
+            DateTime end = DateTime.Now.AddMinutes(waitMinutes), looked = DateTime.Now, ran = DateTime.MinValue;   // ran: when something heavy last did
             while (true)
             {
-                int jobs = Level.Read(State).Jobs;
-                string reason = Blocked(me, jobs);
+                Level level = Level.Read(State);
+                string hinders = null;
+                if (measure)
+                {
+                    Outside.Look(State);
+                    hinders = Outside.Hinders(level);
+                    if (me.First != (hinders == null)) { me.First = !me.First; paper.Write(Text(me, said)); }   // before it looks at the others
+                    if (Running().Count > 0) ran = DateTime.Now;
+                }
+                string reason = Blocked(me, level.Jobs, hinders);
                 if (reason == null && held.Count > 0 && place > 1 && !IsHeld(1)) reason = "moving up";
                 if (reason != null && held.Count > 0) { Drop(); locks = OtherLocks(); }
                 if (reason == null && held.Count == 0)
                 {
-                    place = Enumerable.Range(1, Level.MostJobs).FirstOrDefault(p => !IsHeld(p));
-                    IDisposable turn = place == 0 ? null : TryOpen(TurnFile(place), FileMode.OpenOrCreate, FileShare.Read, FileOptions.None, "");
-                    if (turn == null) reason = "the place is being looked at";   // somebody's IsHeld, for a moment
-                    else { held.Add(turn); ((Held)turn).Write(""); }
+                    // A measurement takes every place. So nothing starts beside it, whatever the level says and whoever looks at the same moment.
+                    var places = Enumerable.Range(1, Level.MostJobs).Where(p => measure || !IsHeld(p)).Take(measure ? Level.MostJobs : 1).ToList();
+                    place = places.FirstOrDefault();
+                    foreach (int p in places)
+                    {
+                        IDisposable turn = TryOpen(TurnFile(p), FileMode.OpenOrCreate, FileShare.Read, FileOptions.None, "");
+                        if (turn == null) { place = 0; break; }
+                        held.Add(turn); ((Held)turn).Write("");
+                    }
+                    if (place == 0) { Drop(); reason = "the place is being looked at"; }   // somebody's IsHeld, for a moment
                 }
                 // The first place holds the locks of the other tools for all.
-                if (reason == null && place == 1) reason = TakeOthers(locks, name) ?? StrayUnity();
+                if (reason == null && place == 1 && (reason = TakeOthers(locks, name) ?? StrayUnity()) != null) ran = DateTime.Now;
                 if (reason == null) reason = NoRoom(minFreeGB, minGpuGB);
+                if (reason == null && measure && (DateTime.Now - ran).TotalSeconds < Outside.Calm) reason = "first in the queue, the PC settles after the last job";
                 if (reason == null) break;
-                if (reason != said) { Say("waiting (" + reason + ")"); said = reason; paper.Write(name + "\n" + keys + "\n" + reason); }
-                if (jobs == 0) end += DateTime.Now - looked;   // the user's pause does not count as waiting
+                if (reason != said) { Say("waiting (" + reason + ")"); said = reason; paper.Write(Text(me, reason)); }
+                if (level.Jobs == 0 || hinders != null) end += DateTime.Now - looked;   // the user's pause, game or lock does not count as waiting
                 looked = DateTime.Now;
                 if (looked >= end) { Drop(); return reason; }
                 if (stop()) { Drop(); return "the shell that asked is gone"; }
@@ -124,7 +156,8 @@ public static class Heavy
             }
             began = DateTime.Now;
             turnName = name;
-            turnLine = string.Join(" | ", new[] { name, "pid " + pid, began.ToString("s"), keys, run ? "run" : "" });
+            turnLine = string.Join(" | ", new[] { name, "pid " + pid, began.ToString("s"), keys, ((run ? "run " : "") + (measure ? "measure" : "")).Trim() });
+            measuring = measure;
             ((Held)held[0]).Write(turnLine);
             Environment.SetEnvironmentVariable("HEAVY_TURN", pid.ToString());
             if (said != "") Say("my turn after " + Span(began - asked));
@@ -133,7 +166,8 @@ public static class Heavy
     }
 
     // The end of a ticket's name. When what is written in it changes, it gets another letter: waiters keep the program they started with.
-    const string Ticket = "-n.txt";
+    const string Ticket = "-n.txt", MeasureTicket = "-a.measure";   // programs from before the measurements read only *.txt and do not wait for one
+    static string Text(Asked a, string reason) { return a.Name + "\n" + string.Join(",", a.Keys) + "\n" + reason + "\n" + (a.First ? "first" : ""); }
 
     // HEAVY_ASKED=2027-01-31T10:08:20: a job that was waiting and had to be started again keeps its place.
     static DateTime? AskedBefore()
@@ -144,23 +178,26 @@ public static class Heavy
     }
 
     // Why this job cannot start now, or null when it is the next. Every waiter works it out by itself from the same files: in the order of
-    // asking, but a job that may not run beside what runs now lets those behind it pass that have nothing to do with it.
-    static string Blocked(Asked me, int jobs)
+    // asking, but a job that may not run beside what runs now lets those behind it pass that have nothing to do with it. Only a measurement
+    // stands elsewhere (Waiting), and hinders says what keeps it at the end.
+    static string Blocked(Asked me, int jobs, string hinders)
     {
         if (jobs == 0) return "paused in the Load panel";
+        if (hinders != null) return "at the end of the queue: " + hinders;
+        var ahead = Waiting().TakeWhile(t => t.File != me.File).ToList();   // before Running: who starts in between is seen twice, not never
         var running = Running();
-        var ahead = Waiting().Where(t => string.CompareOrdinal(t.File, me.File) < 0).ToList();
-        string more = ahead.Count > 0 ? ", " + ahead.Count + " ahead" : "";
-        if (running.Count >= jobs) return "running: " + string.Join(", ", running.Select(r => r.Name)) + more;
+        string more = ahead.Count > 0 ? ", " + ahead.Count + " ahead" : "", all = string.Join(", ", running.Select(r => r.Called));
+        if (me.Measure && running.Count > 0 && ahead.Count == 0) return "first in the queue, starts when nothing else runs: " + all;
+        if (running.Count >= jobs) return "running: " + all + more;
         var stuck = new List<Asked>();
         foreach (Asked a in ahead)
         {
-            if (!running.Concat(stuck).Any(a.Clashes)) return "next: " + a.Name + more;
-            if (a.Clashes(me)) return "not beside: " + a.Name + ", which goes first" + more;
+            if (!running.Concat(stuck).Any(a.Clashes)) return "next: " + a.Called + more;
+            if (a.Clashes(me)) return "not beside: " + a.Called + ", which goes first" + more;
             stuck.Add(a);
         }
         Asked one = running.FirstOrDefault(me.Clashes);
-        return one == null ? null : "not beside: " + one.Name + more;
+        return one == null ? null : "not beside: " + one.Called + more;
     }
 
     // Beside other jobs it takes more: what they use now is not yet the most they will use.
@@ -189,6 +226,7 @@ public static class Heavy
         if (nested) { nested = false; return; }
         if (turnName == null) return;
         lock (held) attended++;
+        if (spoiled != null) Say("this measurement was " + spoiled + ", take its numbers with care");
         string line = string.Join("\t", new[] {
             began.ToString("s"), turnName, ((int)(began - asked).TotalSeconds).ToString(), ((int)(DateTime.Now - began).TotalSeconds).ToString(),
             code, peak.ToString("0.0", CultureInfo.InvariantCulture) }) + "\r\n";
@@ -210,11 +248,14 @@ public static class Heavy
     // Follows the user's level while the job runs, notes how much memory it takes, and marks it when it seems to hang.
     static double usedGB, peak;
     static volatile int attended;
+    static bool measuring;
+    static string spoiled;   // what came between a measurement and its numbers
 
     static void Attend(IntPtr job, bool own, string log)
     {
         int turn = ++attended;
         usedGB = peak = 0;
+        spoiled = null;
         if (job == IntPtr.Zero) return;
         ulong set = Cores.All, want = Cores.Mask(Level.Read(State).Cores);
         // Inside another turn that one's limit holds for this job too.
@@ -222,11 +263,23 @@ public static class Heavy
         var watch = new Thread(() =>
         {
             Pulse pulse = nested ? null : new Pulse(job, own, log);
+            bool watched = measuring && !nested;
             for (int i = 0; turn == attended; i++)
             {
+                Level level = Level.Read(State);
+                try
+                {
+                    if (watched && spoiled == null)
+                    {
+                        Outside.Look(State);
+                        string load = Outside.Now(level);
+                        if (load != null) { spoiled = "disturbed at " + DateTime.Now.ToString("HH:mm") + " (" + load + ")"; Mark(turn, pulse, false); }   // told at its end
+                    }
+                }
+                catch (Exception e) { watched = false; if (!own) Say("no longer watching what else loads the PC: " + e.Message); }
                 try { if (pulse != null && pulse.Look()) Mark(turn, pulse, !own); }
                 catch (Exception e) { pulse = null; if (!own) Say("no longer watching whether it hangs: " + e.Message); }   // never a reason to disturb a job
-                ulong now = Cores.Mask(Level.Read(State).Cores);
+                ulong now = Cores.Mask(level.Cores);
                 if (!nested && now != set && Job.Limit(job, now)) set = now;   // refused: again next time
                 History.Note(State);
                 if (i % 4 == 0) { usedGB = Job.Pids(job).Sum(p => WorkingSetGB(p)); peak = Math.Max(peak, usedGB); }
@@ -240,9 +293,9 @@ public static class Heavy
 
     static void Mark(int turn, Pulse pulse, bool say)
     {
-        string mark = pulse.Sign == null ? "" : " | " + pulse.Since.ToString("s") + " | " + pulse.Sign;
-        lock (held) if (turn == attended && held.Count > 0) ((Held)held[0]).Write(turnLine + mark);
-        if (say) Say(pulse.Sign == null ? "the job works again" : "the job is " + pulse.Sign.Replace("{0}", Span(DateTime.Now - pulse.Since)));
+        string sign = pulse == null ? null : pulse.Sign, mark = string.Join("; ", new[] { sign, spoiled }.Where(s => s != null));
+        lock (held) if (turn == attended && held.Count > 0) ((Held)held[0]).Write(turnLine + (mark == "" ? "" : " | " + (sign == null ? DateTime.Now : pulse.Since).ToString("s") + " | " + mark));
+        if (say) Say(sign == null ? "the job works again" : "the job is " + pulse.Sign.Replace("{0}", Span(DateTime.Now - pulse.Since)));
     }
 
     // A job that runs inside a turn may start a script that asks for one too: it has it already.
@@ -268,13 +321,14 @@ public static class Heavy
             DateTime since, odd;
             // Its holder may still wait for memory or another tool's lock; the line is written once the job runs.
             if (t.Length < 3 || !DateTime.TryParseExact(t[2], "s", CultureInfo.InvariantCulture, DateTimeStyles.None, out since)) continue;
-            all.Add(new Asked { Place = place, Name = t[0], Pid = int.Parse(t[1].Substring(4)), Since = since, Keys = SplitKeys(t.Length > 3 ? t[3] : ""), Run = t.Length > 4 && t[4] == "run",
+            all.Add(new Asked { Place = place, Name = t[0], Pid = int.Parse(t[1].Substring(4)), Since = since, Keys = SplitKeys(t.Length > 3 ? t[3] : ""),
+                Run = t.Length > 4 && t[4].StartsWith("run"), Measure = t.Length > 4 && t[4].EndsWith("measure"),
                 Reason = t.Length > 6 && DateTime.TryParseExact(t[5], "s", CultureInfo.InvariantCulture, DateTimeStyles.None, out odd) ? t[6].Replace("{0}", Span(DateTime.Now - odd)) : "" });
         }
         return all;
     }
 
-    /// In the order of asking.
+    /// In the order they get their turn: that of asking, with the measurements before all others or behind them.
     public static List<Asked> Waiting()
     {
         return Tickets().Select(t =>
@@ -283,15 +337,15 @@ public static class Heavy
             DateTime since;
             DateTime.TryParseExact(Path.GetFileName(t).PadRight(19).Substring(0, 19), "yyyyMMdd-HHmmss-fff", CultureInfo.InvariantCulture, DateTimeStyles.None, out since);
             return new Asked { Name = text[0].Trim(), Keys = SplitKeys(text.Length > 1 ? text[1] : ""), File = Path.GetFileName(t), Since = since,
-                Reason = text.Length > 2 ? text[2].Trim() : "" };
-        }).ToList();
+                Reason = text.Length > 2 ? text[2].Trim() : "", Measure = t.EndsWith(".measure"), First = text.Length > 3 && text[3].Trim() == "first" };
+        }).OrderBy(a => !a.Measure ? 1 : a.First ? 0 : 2).ToList();
     }
 
     static List<string> Tickets()
     {
         var live = new List<string>();
         if (!Directory.Exists(QueueDir)) return live;
-        foreach (string t in Directory.GetFiles(QueueDir, "*.txt").OrderBy(x => x, StringComparer.Ordinal))
+        foreach (string t in Directory.GetFiles(QueueDir).OrderBy(x => x, StringComparer.Ordinal))
         {
             try { new FileStream(t, FileMode.Open, FileAccess.ReadWrite, FileShare.None).Dispose(); File.Delete(t); }  // nobody holds it: left by a power cut
             catch (FileNotFoundException) { }
@@ -394,11 +448,11 @@ public static class Heavy
 
     // ------------------------------------------------------------------ heavy run
 
-    static int Run(string name, string keys, double wait, double minutes, double minFree, double minGpu, double maxMem, string cwd, string log, bool detached, string line)
+    static int Run(string name, string keys, double wait, double minutes, double minFree, double minGpu, double maxMem, string cwd, string log, bool detached, bool measure, string line)
     {
         Process parent = detached ? null : Parent();
         Func<bool> parentGone = () => parent != null && parent.HasExited;
-        string refused = Enter(name, wait, minFree, parentGone, keys, minGpu, true);
+        string refused = Enter(name, wait, minFree, parentGone, keys, minGpu, measure, true);
         if (refused != null)
         {
             Say("nothing was run: " + refused);
@@ -494,17 +548,18 @@ public static class Heavy
         Level level = Level.Read(State);
         if (json)
         {
-            Func<Asked, string> show = a => "{\"name\":" + J(a.Name) + ",\"since\":" + J(a.Since.ToString("s")) + ",\"keys\":" + J(string.Join(",", a.Keys)) + ",\"why\":" + J(a.Reason) + "}";
+            Func<Asked, string> show = a => "{\"name\":" + J(a.Name) + ",\"since\":" + J(a.Since.ToString("s")) + ",\"keys\":" + J(string.Join(",", a.Keys)) + ",\"kind\":" + J(a.Measure ? "measure" : "ordinary") + ",\"why\":" + J(a.Reason) + "}";
             Console.WriteLine("{\"running\":" + (running.Count == 0 ? "null" : show(running[0])) + ",\"runs\":[" + string.Join(",", running.Select(show))
                 + "],\"waiting\":[" + string.Join(",", waiting.Select(show))
                 + "],\"others\":[" + string.Join(",", others.Select(o => "{\"lock\":" + J(o[0]) + ",\"owner\":" + J(o[1]) + ",\"state\":" + J(o[2]) + "}"))
-                + "],\"auto\":" + J(level.Why) + ",\"jobs\":" + level.Jobs + ",\"cores\":" + level.Cores + ",\"freeGB\":" + FreeGB().ToString("0.0", CultureInfo.InvariantCulture) + "}");
+                + "],\"locked\":" + (Outside.Locked ? "true" : "false") + ",\"auto\":" + J(level.Why) + ",\"jobs\":" + level.Jobs + ",\"cores\":" + level.Cores + ",\"freeGB\":" + FreeGB().ToString("0.0", CultureInfo.InvariantCulture) + "}");
             return 0;
         }
         Console.WriteLine("level: " + level + " (the user's, set in the Load panel)");
+        if (Outside.Locked) Console.WriteLine("measurements: locked, none starts (the user's, set in the Load panel)");
         if (running.Count == 0) Console.WriteLine("running: nothing from the queue");
-        foreach (Asked r in running) Console.WriteLine("running: " + r.Name + ", since " + r.Since.ToString("s") + (r.Reason == "" ? "" : "  (! " + r.Reason + ")"));
-        foreach (Asked w in waiting) Console.WriteLine("waiting: " + w.Name + ", since " + w.Since.ToString("s") + (w.Reason == "" ? "" : "  (" + w.Reason + ")"));
+        foreach (Asked r in running) Console.WriteLine("running: " + r.Called + ", since " + r.Since.ToString("s") + (r.Reason == "" ? "" : "  (! " + r.Reason + ")"));
+        foreach (Asked w in waiting) Console.WriteLine("waiting: " + w.Called + ", since " + w.Since.ToString("s") + (w.Reason == "" ? "" : "  (" + w.Reason + ")"));
         foreach (var o in others) Console.WriteLine((o[2] == "held" ? "other tool: " : "forgotten lock: ") + o[1] + "  [" + o[0] + "]");
         Console.WriteLine("free memory: " + FreeGB().ToString("0.0", CultureInfo.InvariantCulture) + " GB");
         return 0;
@@ -528,6 +583,7 @@ public static class Heavy
         "  --detached      keep going when the shell that started it ends\n" +
         "  --key A,B       what it uses alone (a mirror, a port): lets it run beside other jobs of its project that name other keys\n" +
         "  --min-gpu GB    beside other jobs, wait until this much graphics memory is free (4); 0 for a job that draws nothing\n" +
+        "  --kind measure  a measurement of speed: runs alone whatever the level says, and only while nothing else loads the PC\n" +
         "heavy status [--json]   the level, what runs and whether it seems to hang, who waits and why, which other locks are held\n" +
         "heavy level [JOBS [THREADS] | auto]   shows or sets how much may run; only the user decides that\n" +
         "Exit code: the program's own; 75 gave up waiting, 76 the shell is gone, 124 too long, 137 memory.";
@@ -546,7 +602,7 @@ public static class Heavy
                 return 0;
             }
             if (args.Length == 0 || args[0] != "run") { Console.WriteLine(Help); return Usage; }
-            string name = null, keys = null, cwd = null, log = null, line = AfterDashes(Environment.CommandLine);
+            string name = null, keys = null, cwd = null, log = null, kind = null, line = AfterDashes(Environment.CommandLine);
             double wait = 120, minutes = 40, maxMem = MaxMemGB, minFree = MinFreeGB, minGpu = 4;
             bool detached = false;
             for (int i = 1; i < args.Length && args[i] != "--"; i++)
@@ -562,10 +618,14 @@ public static class Heavy
                     case "--min-gpu": minGpu = Num(args[++i]); break;
                     case "--key": keys = args[++i]; break;
                     case "--detached": detached = true; break;
+                    case "--kind": kind = args[++i]; break;
                     default: Console.WriteLine("heavy: unknown option " + args[i] + "\n" + Help); return Usage;
                 }
             if (name == null || string.IsNullOrEmpty(line)) { Console.WriteLine("heavy: --name and a command after -- are needed\n" + Help); return Usage; }
-            return Run(name, keys, wait, minutes, minFree, minGpu, maxMem, cwd, log, detached, Resolve(line));
+            bool measure;
+            try { measure = IsMeasure(kind); }
+            catch (ArgumentException e) { Console.WriteLine("heavy: " + e.Message + "\n" + Help); return Usage; }
+            return Run(name, keys, wait, minutes, minFree, minGpu, maxMem, cwd, log, detached, measure, Resolve(line));
         }
         catch (Win32Exception e) { Say("could not start it: " + e.Message); return 1; }
     }
@@ -589,7 +649,7 @@ public static class Heavy
     static void Say(string text) { Console.WriteLine("heavy: " + text); Console.Out.Flush(); }
     static string Span(TimeSpan t) { return t.TotalSeconds < 90 ? (int)t.TotalSeconds + " s" : (int)t.TotalMinutes + " min"; }
 
-    static string Read(string path)
+    internal static string Read(string path)
     {
         try { using (var r = new StreamReader(new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))) return r.ReadToEnd(); }
         catch (IOException) { return ""; }
