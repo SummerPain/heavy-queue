@@ -41,7 +41,8 @@ and 11 only; on another system say so and stop.
 - Many independent single-core runs are one job: a script that keeps up to 8 of them going, fewer on a small processor.
 - A script that takes its turn itself (`Enter-Heavy`, `heavy.exe run` inside, or a lock in `locks.txt`) is started plainly.
 - A job runs on a desktop that nobody sees. What the user has to see, or what captures the screen, starts outside the queue.
-- Measure performance only when nothing else runs and the user says the PC is free.
+- A measurement of speed gets `--kind measure`: it runs alone and only on a calm PC, so its wait can be long. When its output says
+  `disturbed`, run it again.
 
 After it: 0 is success, the job's own code is its own error. 75 it never got its turn, 76 the shell that asked is gone, 124 it ran too long,
 137 memory. For 124 and 137 read the log and find the cause before a second try with a higher limit.
@@ -54,6 +55,7 @@ After it: 0 is success, the job's own code is its own error. 75 it never got its
 | --- | --- |
 | `running: …`, `next: …` | Wait. It is first come, first served. |
 | `paused in the Load panel` | The user's choice. Say so and wait. |
+| `at the end of the queue: …` | A measurement: a game or program loads the PC, the level gives too few threads, or the user locked it. Say which and wait. |
 | `not beside: …` | Same project, or a shared key. If the two really share nothing, give both keys (below). |
 | `memory: …`, `graphics memory: …` | Close what you started yourself and no longer need. Lower `--min-free` or `--min-gpu` only for a job you know is small. |
 | `another tool: …` | A script outside the queue holds its lock. Is it alive? Then wait, and move that script to the queue later. |

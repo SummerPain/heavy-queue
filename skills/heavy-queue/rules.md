@@ -17,6 +17,7 @@ never load this skill. Fit the examples to what this user runs, and drop a rule 
 - A batch of independent single-core runs is one job: up to 8 of them at a time, fewer on a PC with fewer cores.
 - When a job is past its expected time, or `heavy.exe status` marks it as silent, read its log and find out what it waits for; stop it when it
   hangs. After it, see that its processes are gone.
-- Measure performance only when nothing else runs and I have said the PC is free.
+- Performance measurements go in with `--kind measure`: the queue runs them alone and only on a calm PC, so they need no word from me. The
+  lock for them in the Load panel is mine, like the level. Repeat a measurement whose output says `disturbed`.
 
 ---
